@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>لعبة باركور وألغاز 3D - نسخة مطورة</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: Tahoma, Arial, sans-serif; background: #101522; color: #fff; }
+    #hud {
+      position: fixed; top: 14px; right: 14px; z-index: 10;
+      background: rgba(15, 20, 32, 0.82); padding: 12px 16px; border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.14); line-height: 1.75; max-width: 440px;
+    }
+    #controls-bar {
+      position: fixed; top: 14px; left: 14px; z-index: 10; display: flex; gap: 8px;
+    }
+    button {
+      cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px;
+      font-weight: bold; background: #2b6cb0; color: #fff;
+    }
+    button:hover { background: #3182ce; }
+    button.skip { background: #d69e2e; color: #1a202c; }
+    #start-overlay, #puzzle-modal, #win-modal {
+      position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+      background: rgba(8, 12, 20, 0.88);
+    }
+    .card {
+      background: #1a2234; padding: 24px; border-radius: 14px; width: 370px; text-align: center;
+      border: 1px solid rgba(255,255,255,0.16);
+    }
+    .diff-btns { display: flex; gap: 8px; justify-content: center; margin: 16px 0; }
+    input {
+      width: 85%; padding: 9px; border-radius: 8px; border: 1px solid #4a5568;
+      background: #0f172a; color: #fff; text-align: center; font-size: 16px; margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div>المرحلة: <span id="lvl-text">1</span> / 3 | الصعوبة: <span id="diff-text">وسط</span></div>
+    <div>الحركة: WASD أو الأسهم | قفز: Space | شقلبة: F | كاميرا: سحب بالماوس</div>
+    <div id="status-text">اقفز بين المنصات ثم اقترب من البوابة الحمراء لحل اللغز.</div>
+  </div>
+
+  <div id="controls-bar">
+    <button class="skip" id="skip-btn">تخطي المرحلة ⏭</button>
+    <button id="menu-btn">تغيير الصعوبة</button>
+  </div>
+
+  <div id="start-overlay">
+    <div class="card">
+      <h2>اختر مستوى الصعوبة</h2>
+      <p>3 مراحل باركور + شقلبات + ألغاز متنوعة لعبور كل بوابة.</p>
+      <div class="diff-btns">
+        <button data-diff="easy">سهل</button>
+        <button data-diff="medium">وسط</button>
+        <button data-diff="hard">صعب</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="puzzle-modal" style="display:none;">
+    <div class="card">
+      <h3 id="puzzle-title">لغز عبور المرحلة</h3>
+      <p id="puzzle-question"></p>
+      <input type="text" id="puzzle-answer" placeholder="اكتب الإجابة" />
+      <div>
+        <button id="submit-puzzle">تحقق</button>
+        <button id="close-puzzle" style="background:#4a5568;">إغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="win-modal" style="display:none;">
+    <div class="card">
+      <h2>مبروك! أنهيت جميع المراحل</h2>
+      <p>يمكنك إعادة اللعب أو تغيير الصعوبة.</p>
+      <button id="restart-btn">لعب من جديد</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x12192b);
+    scene.fog = new THREE.FogExp2(0x12192b, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 220);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xbbe1fa, 0x1b262c, 1.2));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    dirLight.position.set(14, 26, 12);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    // شخصية بمفاصل مستقلة
+    const player = new THREE.Group();
+    const rig = new THREE.Group();
+    rig.position.y = 1.25;
+    player.add(rig);
+
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.55 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x3182ce, roughness: 0.4 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.7 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xe53e3e, roughness: 0.5 });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.9, 0.4), shirtMat);
+    torso.castShadow = true;
+    rig.add(torso);
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.52), skinMat);
+    head.position.set(0, 0.76, 0);
+    head.castShadow = true;
+    rig.add(head);
+
+    function createLimb(w, h, d, mat, pivotX, pivotY) {
+      const pivot = new THREE.Group();
+      pivot.position.set(pivotX, pivotY, 0);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.y = -h / 2;
+      mesh.castShadow = true;
+      pivot.add(mesh);
+      return pivot;
+    }
+
+    const leftArm = createLimb(0.24, 0.78, 0.26, skinMat, -0.5, 0.4);
+    const rightArm = createLimb(0.24, 0.78, 0.26, skinMat, 0.5, 0.4);
+    const leftLeg = createLimb(0.28, 0.82, 0.3, pantsMat, -0.19, -0.45);
+    const rightLeg = createLimb(0.28, 0.82, 0.3, pantsMat, 0.19, -0.45);
+
+    const leftShoe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.42), shoeMat);
+    leftShoe.position.set(0, -0.82, 0.05);
+    leftLeg.add(leftShoe);
+
+    const rightShoe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.42), shoeMat);
+    rightShoe.position.set(0, -0.82, 0.05);
+    rightLeg.add(rightShoe);
+
+    rig.add(leftArm, rightArm, leftLeg, rightLeg);
+    scene.add(player);
+
+    function resetPose() {
+      rig.position.y = 1.25;
+      rig.rotation.x = 0;
+      leftArm.rotation.x = 0;
+      rightArm.rotation.x = 0;
+      leftLeg.rotation.x = 0;
+      rightLeg.rotation.x = 0;
+    }
+
+    const platforms = [];
+    const levelGroup = new THREE.Group();
+    scene.add(levelGroup);
+
+    const TOTAL_LEVELS = 3;
+    let gateMesh, goalMesh, currentPuzzle;
+    let gateUnlocked = false;
+    let level = 1;
+    let difficulty = 'medium';
+
+    const diffConfig = {
+      easy:   { speed: 9.5, jump: 12.5, gapScale: 0.85, label: 'سهل' },
+      medium: { speed: 8.5, jump: 11.5, gapScale: 1.0,  label: 'وسط' },
+      hard:   { speed: 7.8, jump: 11.0, gapScale: 1.2,  label: 'صعب' }
+    };
+
+    function addPlatform(x, y, z, w, h, d, color = 0x4a5568) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.1 })
+      );
+      mesh.position.set(x, y, z);
+      mesh.receiveShadow = true;
+      levelGroup.add(mesh);
+      platforms.push({ mesh, x, y, z, w, h, d });
+      return mesh;
+    }
+
+    // ألغاز متنوعة حسب المرحلة والصعوبة
+    function getPuzzleForLevel(lvl, diff) {
+      if (lvl === 1) {
+        const a = diff === 'easy' ? 6 : diff === 'medium' ? 14 : 24;
+        const b = diff === 'easy' ? 4 : diff === 'medium' ? 9 : 17;
+        return {
+          title: 'لغز المرحلة 1: حسابي',
+          question: `ما ناتج (${a} × 2) - ${b} ؟`,
+          check: (val) => Number(val) === (a * 2 - b)
+        };
+      }
+      if (lvl === 2) {
+        const start = diff === 'easy' ? 2 : diff === 'medium' ? 5 : 10;
+        const step = diff === 'easy' ? 3 : diff === 'medium' ? 4 : 6;
+        const n1 = start, n2 = start + step, n3 = start + step * 2, n4 = start + step * 3;
+        return {
+          title: 'لغز المرحلة 2: متتالية أرقام',
+          question: `أكمل النمط: ${n1} ، ${n2} ، ${n3} ، ${n4} ، ؟`,
+          check: (val) => Number(val) === (start + step * 4)
+        };
+      }
+      return {
+        title: 'لغز المرحلة 3: منطق وذكاء',
+        question: 'ما الشيء الذي يمشي بلا رجلين ويدخل الأذنين بلا استئذان؟ (اكتب كلمة واحدة)',
+        check: (val) => ['الصوت', 'صوت'].includes(val.trim())
+      };
+    }
+
+    function buildLevel(lvl) {
+      while (levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
+      platforms.length = 0;
+      gateUnlocked = false;
+      document.getElementById('win-modal').style.display = 'none';
+
+      const s = diffConfig[difficulty].gapScale;
+      const yOffset = (lvl - 1) * 0.8;
+
+      addPlatform(0, 0, 0, 7, 1, 7, 0x2b6cb0);
+      addPlatform(0, 1.2 + yOffset, -9 * s, 5, 1, 5, 0x4a5568);
+      addPlatform(2.8, 2.3 + yOffset, -18 * s, 4.5, 1, 5, 0x4a5568);
+      addPlatform(-2.0, 3.2 + yOffset, -27 * s, 5, 1, 6, 0x4a5568);
+
+      const puzzleZ = -36 * s;
+      const puzzleY = 3.5 + yOffset;
+      addPlatform(0, puzzleY, puzzleZ, 8, 1, 8, 0x2d3748);
+
+      gateMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(6, 4.5, 0.6),
+        new THREE.MeshStandardMaterial({ color: 0xe53e3e, transparent: true, opacity: 0.75 })
+      );
+      gateMesh.position.set(0, puzzleY + 2.7, puzzleZ - 3.5);
+      levelGroup.add(gateMesh);
+
+      currentPuzzle = getPuzzleForLevel(lvl, difficulty);
+
+      const goalZ = puzzleZ - 11 * s;
+      addPlatform(0, puzzleY, goalZ, 7, 1, 7, 0x2f855a);
+      goalMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.4, 1.4, 0.4, 24),
+        new THREE.MeshStandardMaterial({ color: 0x48bb78, emissive: 0x22543d })
+      );
+      goalMesh.position.set(0, puzzleY + 0.7, goalZ);
+      levelGroup.add(goalMesh);
+
+      player.position.set(0, 1, 0);
+      player.rotation.set(0, 0, 0);
+      resetPose();
+      velY = 0;
+      isFlipping = false;
+      flipProgress = 0;
+
+      document.getElementById('lvl-text').textContent = lvl;
+      document.getElementById('status-text').textContent = `المرحلة ${lvl}: اقفز للبوابة الحمراء لحل (${currentPuzzle.title}).`;
+    }
+
+    function advanceLevel() {
+      if (level < TOTAL_LEVELS) {
+        level += 1;
+        buildLevel(level);
+      } else {
+        document.getElementById('win-modal').style.display = 'flex';
+      }
+    }
+
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'Space' && grounded) {
+        velY = diffConfig[difficulty].jump;
+        grounded = false;
+      }
+      if (e.code === 'KeyF' && !grounded && !isFlipping) {
+        isFlipping = true;
+        flipProgress = 0;
+      }
+    });
+    window.addEventListener('keyup', (e) => (keys[e.code] = false));
+
+    let yaw = 0, pitch = 0.35, dragging = false, lastX = 0, lastY = 0;
+    renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('pointerup', () => (dragging = false));
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      yaw -= (e.clientX - lastX) * 0.006;
+      pitch = Math.max(0.1, Math.min(1.1, pitch + (e.clientY - lastY) * 0.006));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+
+    document.querySelectorAll('[data-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        difficulty = btn.dataset.diff;
+        document.getElementById('diff-text').textContent = diffConfig[difficulty].label;
+        document.getElementById('start-overlay').style.display = 'none';
+        level = 1;
+        buildLevel(level);
+      });
+    });
+
+    document.getElementById('menu-btn').addEventListener('click', () => {
+      document.getElementById('start-overlay').style.display = 'flex';
+    });
+
+    document.getElementById('skip-btn').addEventListener('click', advanceLevel);
+    document.getElementById('restart-btn').addEventListener('click', () => {
+      level = 1;
+      buildLevel(level);
+    });
+
+    const modal = document.getElementById('puzzle-modal');
+    let puzzleOpen = false;
+
+    function openPuzzle() {
+      if (gateUnlocked || puzzleOpen) return;
+      puzzleOpen = true;
+      document.getElementById('puzzle-title').textContent = currentPuzzle.title;
+      document.getElementById('puzzle-question').textContent = currentPuzzle.question;
+      document.getElementById('puzzle-answer').value = '';
+      modal.style.display = 'flex';
+      document.getElementById('puzzle-answer').focus();
+    }
+
+    document.getElementById('close-puzzle').addEventListener('click', () => {
+      modal.style.display = 'none';
+      puzzleOpen = false;
+      player.position.z += 2.2;
+    });
+
+    document.getElementById('submit-puzzle').addEventListener('click', () => {
+      const val = document.getElementById('puzzle-answer').value;
+      if (currentPuzzle.check(val)) {
+        gateUnlocked = true;
+        gateMesh.visible = false;
+        modal.style.display = 'none';
+        puzzleOpen = false;
+        document.getElementById('status-text').textContent = 'تم حل اللغز وفتح البوابة! اقفز للمنصة الخضراء.';
+      } else {
+        alert('إجابة غير صحيحة، حاول مرة أخرى.');
+      }
+    });
+
+    let velY = 0, grounded = false, isFlipping = false, flipProgress = 0, runCycle = 0;
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      const startVisible = document.getElementById('start-overlay').style.display !== 'none';
+      const winVisible = document.getElementById('win-modal').style.display !== 'none';
+
+      if (!startVisible && !winVisible && !puzzleOpen) {
+        const speed = diffConfig[difficulty].speed;
+        let moveForward = 0, moveRight = 0;
+        if (keys['KeyW'] || keys['ArrowUp']) moveForward += 1;
+        if (keys['KeyS'] || keys['ArrowDown']) moveForward -= 1;
+        if (keys['KeyD'] || keys['ArrowRight']) moveRight += 1;
+        if (keys['KeyA'] || keys['ArrowLeft']) moveRight -= 1;
+
+        const forwardVec = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        const rightVec = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const moveVec = new THREE.Vector3()
+          .addScaledVector(forwardVec, moveForward)
+          .addScaledVector(rightVec, moveRight);
+
+        const isMoving = moveVec.lengthSq() > 0;
+        if (isMoving) {
+          moveVec.normalize();
+          player.position.x += moveVec.x * speed * dt;
+          player.position.z += moveVec.z * speed * dt;
+          player.rotation.y = Math.atan2(moveVec.x, moveVec.z);
+        }
+
+        velY -= 28 * dt;
+        const prevY = player.position.y;
+        player.position.y += velY * dt;
+        grounded = false;
+
+        for (const p of platforms) {
+          const topY = p.y + p.h / 2;
+          const withinX = Math.abs(player.position.x - p.x) <= p.w / 2 + 0.35;
+          const withinZ = Math.abs(player.position.z - p.z) <= p.d / 2 + 0.35;
+          if (withinX && withinZ && velY <= 0 && prevY >= topY - 0.3 && player.position.y <= topY) {
+            player.position.y = topY;
+            velY = 0;
+            grounded = true;
+          }
+        }
+
+        if (isFlipping) {
+          flipProgress += dt * 3.1;
+          const t = Math.min(flipProgress, 1);
+          rig.rotation.x = -t * Math.PI * 2;
+          const tuck = Math.sin(t * Math.PI);
+          rig.position.y = 1.25 - tuck * 0.15;
+          leftLeg.rotation.x = tuck * 1.25;
+          rightLeg.rotation.x = tuck * 1.25;
+          leftArm.rotation.x = -tuck * 0.9;
+          rightArm.rotation.x = -tuck * 0.9;
+          if (t >= 1) {
+            isFlipping = false;
+            resetPose();
+          }
+        } else if (!grounded) {
+          rig.rotation.x = 0;
+          leftLeg.rotation.x = 0.6;
+          rightLeg.rotation.x = -0.5;
+          leftArm.rotation.x = -2.2;
+          rightArm.rotation.x = -2.2;
+        } else if (isMoving) {
+          runCycle += dt * 13;
+          rig.rotation.x = 0.14;
+          rig.position.y = 1.25 + Math.abs(Math.sin(runCycle)) * 0.08;
+          leftLeg.rotation.x = Math.sin(runCycle) * 0.85;
+          rightLeg.rotation.x = -Math.sin(runCycle) * 0.85;
+          leftArm.rotation.x = -Math.sin(runCycle) * 0.75;
+          rightArm.rotation.x = Math.sin(runCycle) * 0.75;
+        } else {
+          resetPose();
+          rig.position.y = 1.25 + Math.sin(elapsed * 2.5) * 0.025;
+        }
+
+        if (!gateUnlocked && gateMesh && Math.abs(player.position.z - gateMesh.position.z) < 1.0 && Math.abs(player.position.x - gateMesh.position.x) < 3.4) {
+          openPuzzle();
+        }
+
+        if (goalMesh && player.position.distanceTo(goalMesh.position) < 2.0) {
+          advanceLevel();
+        }
+
+        if (player.position.y < -12) {
+          buildLevel(level);
+        }
+      }
+
+      const dist = 7.5;
+      const camX = player.position.x + Math.sin(yaw) * Math.cos(pitch) * dist;
+      const camY = player.position.y + 2.2 + Math.sin(pitch) * dist;
+      const camZ = player.position.z + Math.cos(yaw) * Math.cos(pitch) * dist;
+      camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.14);
+      camera.lookAt(player.position.x, player.position.y + 1.6, player.position.z);
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
